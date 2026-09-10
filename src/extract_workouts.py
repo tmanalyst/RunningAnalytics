@@ -4,10 +4,10 @@ extract_workouts.py
 Parses an Apple Health `export.xml` file and produces a clean, analysis-ready
 table of workouts (running AND cycling), enriched with heart rate stats.
 
-This replaces extract_runs.py. The schema is now generalized: a single
+This replaces extract_runs.py. The schema is now generalised: a single
 'workouts' table holds any activity type, distinguished by 'workout_type'.
 
-Why generalize now? The original schema only handled running. Once cycling
+Why generalise now? The original schema only handled running. Once cycling
 data appeared in the export, duplicating the whole pipeline for a second
 activity would have meant maintaining two near-identical schemas. Adding a
 workout_type column and widening the extraction filter keeps one pipeline

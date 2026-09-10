@@ -32,6 +32,8 @@ def load_data():
     df["start_date"] = df["start_date"].dt.tz_localize(None)
     df["month"] = df["start_date"].dt.to_period("M").astype(str)
     df["day_of_week"] = df["start_date"].dt.day_name()
+    df["week_start"] = df["start_date"].dt.to_period("W").dt.start_time.dt.date.astype(str)
+    df["duration_hours"] = df["duration_min"] / 60
     return df.sort_values("start_date").reset_index(drop=True)
 
 
@@ -98,7 +100,7 @@ st.caption("Personal workout data extracted from Apple Health, analysed with pan
 col1, col2, col3, col4 = st.columns(4)
 col1.metric("Total workouts", len(filtered))
 col2.metric("Total distance", f"{filtered['distance_km'].sum():.1f} km")
-col3.metric("Avg heart rate", f"{filtered['avg_heart_rate'].mean():.0f} bpm" if len(filtered) else "—")
+col3.metric("Avg heart rate", f"{filtered['avg_heart_rate'].mean():.0f} bpm" if len(filtered) else "N/A")
 col4.metric("Total calories", f"{filtered['calories_kcal'].sum():,.0f} kcal")
 
 st.divider()
@@ -117,8 +119,25 @@ try:
         "high_risk": "🔴", "caution": "🟠", "sweet_spot": "🟢",
         "undertraining": "🔵", "no_recent_data": "⚪",
     }
-    badge = zone_colors.get(suggestion["zone"], "⚪")
 
+    if suggestion["injury_active"]:
+        inj = suggestion["injury_details"]
+        st.warning(
+            f"🩹 Active injury logged: **{inj['name']}** (since {inj['start_date']}). "
+            f"Recommendations below use more conservative thresholds because of this.",
+            icon="🩹",
+        )
+
+    st.markdown("#### This week's cardio hours")
+    badge_hours = zone_colors.get(suggestion["hours_zone"], "⚪")
+    hc1, hc2, hc3 = st.columns(3)
+    hc1.metric("Hours in last 7 days", f"{suggestion['actual_week_hours']}h")
+    hc2.metric("Recent baseline (28d)", f"{suggestion['chronic_baseline_weekly_hours']}h/week")
+    hc3.metric("Load zone", f"{badge_hours} {suggestion['hours_zone'].replace('_', ' ').title()}")
+    st.info(suggestion["hours_message"])
+
+    st.markdown("#### Suggested next session")
+    badge = zone_colors.get(suggestion["zone"], "⚪")
     sc1, sc2, sc3 = st.columns(3)
     sc1.metric("ACWR (7d load ÷ 28d load)", suggestion["acwr"])
     sc2.metric("Zone", f"{badge} {suggestion['zone'].replace('_', ' ').title()}")
@@ -140,12 +159,14 @@ try:
                  f"(range across folds: {m['r2_range'][0]} to {m['r2_range'][1]})")
         st.write(f"Mean absolute error: **±{m['mae_mean_min_per_km']} min/km**")
         st.caption(
-            "This is a modest R² — heart rate explains some but not most of the "
+            "This is a modest R², heart rate explains some but not most of the "
             "variation in pace, which makes sense given weather, terrain, and fatigue "
             "aren't in the data. Reported honestly rather than hidden. Also note: in the "
             "first few days after a training gap, this model can't yet distinguish "
-            "'resting due to injury' from 'a light week' — a 7-day+ gap triggers an "
-            "explicit override, but shorter gaps are a known blind spot."
+            "'resting due to injury' from 'a light week', a 7-day+ gap triggers an "
+            "explicit override, but shorter gaps are a known blind spot. The weekly hours "
+            "target uses a stricter risk threshold and an extra reduction factor whenever "
+            "an active injury is logged in data/injury_log.json."
         )
 except Exception as e:
     st.warning(f"Couldn't generate a suggestion: {e}")
@@ -155,7 +176,7 @@ st.divider()
 # ---------- Pace/speed over time (per activity type, since units differ) ----------
 st.subheader("Pace / Speed Over Time")
 metric_choice = st.radio(
-    "Show", ["Pace (min/km) — running", "Speed (km/h) — cycling"], horizontal=True
+    "Show", ["Pace (min/km), running", "Speed (km/h), cycling"], horizontal=True
 )
 
 sorted_df = filtered.sort_values("start_date")
@@ -201,13 +222,56 @@ with right:
     )
     st.plotly_chart(fig_hr, use_container_width=True)
 
+# ---------- Weekly cardio hours ----------
+st.divider()
+st.subheader("Weekly Cardio Hours")
+st.caption(
+    "Tracks total training volume by time rather than distance, following an elite-marathon-style "
+    "approach of building aerobic hours (mostly easy pace) across running and cycling combined."
+)
+
+weekly_hours = filtered.groupby(["week_start", "workout_type"], as_index=False)["duration_hours"].sum()
+
+if not weekly_hours.empty:
+    fig_weekly = px.bar(
+        weekly_hours, x="week_start", y="duration_hours", color="workout_type", barmode="stack",
+        labels={"week_start": "Week starting", "duration_hours": "Hours", "workout_type": "Activity"},
+    )
+    # Reference line at 15 hours/week, roughly the high end of elite marathon
+    # training volume (mostly easy pace), included as an aspirational marker
+    # rather than a target to hit immediately.
+    fig_weekly.add_hline(
+        y=15, line_dash="dash", line_color="grey",
+        annotation_text="15h/week (elite marathon benchmark)", annotation_position="top left",
+    )
+    st.plotly_chart(fig_weekly, use_container_width=True)
+
+    totals_by_week = filtered.groupby("week_start")["duration_hours"].sum()
+    running_by_week = filtered[filtered["workout_type"] == "Running"].groupby("week_start")["duration_hours"].sum()
+    latest_week = totals_by_week.index.max()
+    latest_total = totals_by_week.get(latest_week, 0)
+    latest_running = running_by_week.get(latest_week, 0)
+    running_pct = (latest_running / latest_total * 100) if latest_total > 0 else 0
+
+    wc1, wc2, wc3 = st.columns(3)
+    wc1.metric(f"Total cardio hours (week of {latest_week})", f"{latest_total:.1f}h")
+    wc2.metric("Running hours that week", f"{latest_running:.1f}h")
+    wc3.metric("Running share of total", f"{running_pct:.0f}%")
+
+    st.caption(
+        "As training progresses, the expected path toward marathon readiness is for running's share of "
+        "total cardio hours to climb over time, rather than just total hours increasing."
+    )
+else:
+    st.info("No workouts in the current filter selection.")
+
 # ---------- Drill into a single workout ----------
 st.divider()
 st.subheader("Inspect a single workout")
 
 workout_options = filtered.sort_values("start_date", ascending=False)
 workout_labels = workout_options.apply(
-    lambda r: f"[{r['workout_type']}] {r['start_date'].date()} — {r['distance_km']:.1f}km",
+    lambda r: f"[{r['workout_type']}] {r['start_date'].date()}, {r['distance_km']:.1f}km",
     axis=1
 )
 selected_label = st.selectbox("Choose a workout", workout_labels)

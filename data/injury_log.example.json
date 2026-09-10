@@ -1,0 +1,11 @@
+{
+  "injuries": [
+    {
+      "name": "Example: Achilles tendinopathy",
+      "start_date": "2026-01-01",
+      "status": "active",
+      "end_date": null,
+      "notes": "Replace this file's contents with your own injury details, or copy it to injury_log.json (gitignored) if you want to keep the real one private but still track it locally."
+    }
+  ]
+}

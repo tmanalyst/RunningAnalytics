@@ -10,7 +10,7 @@ science.
 
 Built as a portfolio piece to demonstrate practical data analyst skills:
 data extraction, database design, exploratory analysis, visualisation, and
-applied AI — using my own workout data (running and cycling) as a real,
+applied AI, using my own workout data (running and cycling) as a real,
 non-trivial dataset with genuine messiness (missing sensors, activity gaps,
 an actual injury) rather than a clean textbook example.
 
@@ -73,18 +73,18 @@ python -m streamlit run app.py
 
 (`python -m pip` / `python -m streamlit` are used throughout rather than bare
 `pip`/`streamlit`, since those commands aren't always on PATH depending on
-how Python was installed — running them as Python modules sidesteps that.)
+how Python was installed, running them as Python modules sidesteps that.)
 
 ## Database schema
 
 Two tables in `data/processed/runs.db`:
 
-- **workouts** — one row per workout (running or cycling), with duration,
+- **workouts**, one row per workout (running or cycling), with duration,
   distance, pace (running) / speed (cycling), calories, and summary heart
   rate stats. A `workout_type` column distinguishes activities, so adding a
   new activity type in future is a one-line change in the ETL script rather
   than a schema redesign.
-- **heart_rate_samples** — one row per individual heart rate reading during
+- **heart_rate_samples**, one row per individual heart rate reading during
   a workout, linked to `workouts` via a `workout_id` foreign key, enabling
   analysis of heart rate curves within individual workouts, not just
   averages.
@@ -92,17 +92,17 @@ Two tables in `data/processed/runs.db`:
 ## AI-suggested workouts
 
 The dashboard includes a "Suggested Next Workout" feature combining two
-distinct techniques — deliberately kept distinct rather than blurred
+distinct techniques, deliberately kept distinct rather than blurred
 together, since they're doing different jobs:
 
 **1. A rule-based training load model.** Computes a daily training load
 score (duration × average heart rate, a proxy for the sports-science
 standard "session-RPE load") and rolls it into the **Acute:Chronic Workload
-Ratio (ACWR)** — a real metric used in strength & conditioning to flag
+Ratio (ACWR)**, a real metric used in strength & conditioning to flag
 injury risk (Gabbett, *"The training-injury prevention paradox"*, Br J
 Sports Med, 2016). I validated this against my own data: the ACWR crossed
 into the published "high risk" band (>1.5) on the two days immediately
-before an actual running injury in June 2026 — a genuine, if small-sample,
+before an actual running injury in June 2026, a genuine, if small-sample,
 validation.
 
 The ACWR calculation uses an **exponentially weighted moving average**
@@ -113,20 +113,20 @@ gradually instead of skewing it at full weight for a full 4 weeks.
 
 **2. A machine learning pace prediction model.** A scikit-learn linear
 regression, trained on my own historical runs, predicting personal pace at
-a given target heart rate — turning the rule engine's "train easy today"
-into a concrete, personalized number rather than generic advice.
+a given target heart rate, turning the rule engine's "train easy today"
+into a concrete, personalised number rather than generic advice.
 
 **Honest limitations (documented, not hidden):**
-- The pace model's cross-validated R² is a modest ~0.10 — heart rate alone
+- The pace model's cross-validated R² is a modest ~0.10, heart rate alone
   explains some but not most of the variation in pace, which makes sense
   given weather, terrain, and fatigue aren't captured in the data.
-- In the first 1–6 days after a training gap, the model can't yet
-  distinguish "resting due to injury" from "a deliberately light week" —
+- In the first 1 to 6 days after a training gap, the model can't yet
+  distinguish "resting due to injury" from "a deliberately light week",
   a 7-day+ gap triggers an explicit override to recommend easing back in,
   but shorter gaps are a known blind spot.
 - The EWMA fix reduces but doesn't eliminate distortion from atypical
-  training blocks (e.g. a multi-day cycling tour) — the baseline still
-  takes time to fully normalize afterward.
+  training blocks (e.g. a multi-day cycling tour), the baseline still
+  takes time to fully normalise afterward.
 
 ## Tech stack
 
@@ -147,7 +147,7 @@ into a concrete, personalized number rather than generic advice.
 - [x] Relational database design (workouts + heart_rate_samples)
 - [x] Exploratory data analysis (pace, distance, and heart rate trends)
 - [x] Interactive dashboard (Streamlit + Plotly, with activity/date/HR/day filters)
-- [x] Cycling support (generalized workout schema)
+- [x] Cycling support (generalised workout schema)
 - [x] AI-assisted workout suggestions (ACWR rule engine + scikit-learn pace model)
 - [ ] Deployment (Streamlit Community Cloud)
 

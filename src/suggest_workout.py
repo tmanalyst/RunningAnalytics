@@ -5,14 +5,14 @@ Combines two things into one recommendation:
 
 1. A RULE ENGINE based on Acute:Chronic Workload Ratio (ACWR), which decides
    what INTENSITY of session is appropriate right now (rest / easy / normal /
-   build). This part is deliberately rule-based, not ML — it's grounded in
+   build). This part is deliberately rule-based, not ML, it's grounded in
    published sports-science thresholds (see training_load.py), and honestly
    representing it as a rules engine rather than dressing it up as a "model"
    is more accurate and more defensible.
 
 2. A scikit-learn LINEAR REGRESSION MODEL trained on the person's own
    historical runs, which predicts what pace THEY actually run at a given
-   target heart rate and distance. This personalizes the intensity band
+   target heart rate and distance. This personalises the intensity band
    from step 1 into a concrete, achievable target pace, rather than
    guessing generically.
 
@@ -21,7 +21,7 @@ me specifically" (ML).
 
 KNOWN LIMITATION (found during testing, documented rather than hidden):
 in the first few days after a training gap, ACWR alone can read a rest
-period as "load is low, room to build" — which would be actively bad advice
+period as "load is low, room to build", which would be actively bad advice
 if the gap was due to injury rather than a light week. The 7-day override
 below catches longer gaps, but a 3-6 day gap sits in a blind spot where the
 model doesn't know *why* training stopped. A real next step would be letting
@@ -34,7 +34,10 @@ import pandas as pd
 from sklearn.linear_model import LinearRegression
 from sklearn.model_selection import KFold, cross_val_score
 
-from training_load import load_workouts, build_daily_load_series, classify_acwr
+from training_load import (
+    load_workouts, build_daily_load_series, build_daily_hours_series,
+    load_injury_status, classify_acwr,
+)
 
 DB_PATH = "data/processed/runs.db"
 
@@ -75,7 +78,7 @@ def train_pace_model(running_df):
     0.96 in this data (longer runs take longer, obviously) but distance
     itself has almost no correlation with pace (-0.13), while heart rate
     does (-0.39). Adding distance as a feature added noise rather than
-    signal in testing, so it's dropped — a case of a simpler model
+    signal in testing, so it's dropped, a case of a simpler model
     genuinely performing better, not just being easier to explain.
 
     Why cross-validation instead of one train/test split? With only ~150
@@ -84,7 +87,7 @@ def train_pace_model(running_df):
     zero, but 5-fold cross-validation showed the real range is roughly
     -0.28 to +0.30 depending on the fold, averaging ~0.10). Reporting the
     cross-validated average is a more honest picture of how well this
-    model actually generalizes than any single split would be.
+    model actually generalises than any single split would be.
     """
     data = running_df.dropna(subset=["pace_min_per_km", "avg_heart_rate"])
     X = data[["avg_heart_rate"]]
@@ -121,16 +124,81 @@ def get_hr_zones(running_df):
     }
 
 
+def compute_hours_recommendation(hours_daily, injury_status):
+    """Turns the hours-based ACWR into a concrete, actionable weekly target,
+    e.g. 'you're at 9.2h this week vs a 6.5h baseline, aim for around 7.8h
+    next week (a 15% reduction)' rather than just a risk score.
+
+    Target ratio logic: a healthy sustainable ACWR sits around 1.0-1.2. When
+    an injury is actively logged, the target is pulled down further by that
+    injury's conservative_factor (e.g. 0.85), reflecting that the same load
+    ratio should be treated as riskier during rehab than in normal training.
+    """
+    latest = hours_daily.iloc[-1]
+    hours_acwr = latest["hours_acwr"]
+    chronic_weekly = latest["chronic_weekly_hours"]
+    actual_week_hours = hours_daily["daily_hours"].tail(7).sum()
+
+    zone = classify_acwr(hours_acwr, conservative=injury_status["active"])
+
+    base_target_ratio = 1.1 if injury_status["active"] else 1.2
+    if injury_status["active"]:
+        conservative_factor = injury_status["injury"].get("conservative_factor", 0.85)
+        base_target_ratio *= conservative_factor
+
+    target_weekly_hours = chronic_weekly * base_target_ratio
+    pct_change = (
+        ((target_weekly_hours - actual_week_hours) / actual_week_hours * 100)
+        if actual_week_hours > 0 else 0
+    )
+
+    if zone in ("high_risk", "caution"):
+        direction = "reduce" if pct_change < 0 else "hold roughly steady"
+        message = (
+            f"You've done about {actual_week_hours:.1f}h of cardio in the last 7 days, "
+            f"against a recent baseline of around {chronic_weekly:.1f}h/week. "
+            f"That's pushing your training load ratio into the '{zone.replace('_', ' ')}' zone"
+            f"{' (extra cautious threshold, since an injury is currently logged)' if injury_status['active'] else ''}. "
+            f"Recommend aiming to {direction} next week, to around {target_weekly_hours:.1f}h "
+            f"({pct_change:+.0f}%)."
+        )
+    elif zone == "undertraining":
+        message = (
+            f"You've done about {actual_week_hours:.1f}h this week against a baseline of "
+            f"{chronic_weekly:.1f}h/week. There's room to build, a modest increase toward "
+            f"{target_weekly_hours:.1f}h would be a reasonable next step."
+        )
+    else:
+        message = (
+            f"You've done about {actual_week_hours:.1f}h this week, in line with your recent "
+            f"baseline of {chronic_weekly:.1f}h/week. This is a sustainable volume, current "
+            f"approach looks on track."
+        )
+
+    return {
+        "actual_week_hours": round(actual_week_hours, 1),
+        "chronic_baseline_weekly_hours": round(chronic_weekly, 1),
+        "hours_acwr": round(hours_acwr, 2),
+        "hours_zone": zone,
+        "target_weekly_hours": round(target_weekly_hours, 1),
+        "pct_change_recommended": round(pct_change, 0),
+        "hours_message": message,
+    }
+
+
 def suggest_today(as_of_date=None):
     df = load_workouts()
     daily = build_daily_load_series(df, as_of_date=as_of_date)
+    hours_daily = build_daily_hours_series(df, as_of_date=as_of_date)
+    injury_status = load_injury_status(as_of_date=as_of_date)
+
     latest = daily.iloc[-1]
     acwr = latest["acwr_ewm"]
-    zone = classify_acwr(acwr)
+    zone = classify_acwr(acwr, conservative=injury_status["active"])
 
     # Override: coming back from a real gap in training should always mean
     # easing in, regardless of what the ACWR math says (early-window ACWR
-    # values right after a long break aren't reliable — too little data).
+    # values right after a long break aren't reliable, too little data).
     last_gap = (pd.to_datetime(daily.index[-1]) - df[df["start_date"] <= daily.index[-1]]["start_date"].max()).days
 
     guidance = ZONE_GUIDANCE[zone].copy()
@@ -159,7 +227,10 @@ def suggest_today(as_of_date=None):
         "message": guidance["message"],
         "days_since_last_workout": int(last_gap),
         "model_performance": metrics,
+        "injury_active": injury_status["active"],
+        "injury_details": injury_status["injury"],
     }
+    suggestion.update(compute_hours_recommendation(hours_daily, injury_status))
 
     if guidance["intensity"] != "rest_or_very_easy" and target_hr and not pd.isna(target_hr):
         predicted_pace = model.predict([[target_hr]])[0]

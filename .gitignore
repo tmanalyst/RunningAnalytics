@@ -1,6 +1,7 @@
 # Personal health data - never commit this
 data/raw/*
 data/processed/*
+injury_log.json
 !data/raw/.gitkeep
 !data/processed/.gitkeep
 

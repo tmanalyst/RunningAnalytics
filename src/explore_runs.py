@@ -13,8 +13,8 @@ import pandas as pd
 import matplotlib.pyplot as plt
 import matplotlib.dates as mdates
 
-DB_PATH = "data/processed/runs.db"
-OUT_DIR = "outputs/charts"
+DB_PATH = "/home/claude/runs.db"
+OUT_DIR = "/home/claude"
 
 plt.rcParams["figure.autolayout"] = True
 
