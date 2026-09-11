@@ -2,6 +2,7 @@
 data/raw/*
 data/processed/*
 injury_log.json
+fitness_summary.md
 !data/raw/.gitkeep
 !data/processed/.gitkeep
 

@@ -23,6 +23,32 @@ DB_PATH = "data/processed/runs.db"
 
 st.set_page_config(page_title="Workout Analytics", page_icon="🏃", layout="wide")
 
+# Styling for the AI panel: a distinct tinted background and border so it
+# reads as a separate "feature" area rather than blending into the rest of
+# the dashboard's default styling.
+st.markdown("""
+<style>
+.ai-panel {
+    background: linear-gradient(135deg, #f3e8ff 0%, #e8f0ff 100%);
+    border: 1px solid #d8c4f0;
+    border-radius: 12px;
+    padding: 1.2rem 1.5rem;
+    margin-bottom: 1rem;
+}
+.ai-badge {
+    display: inline-block;
+    background: linear-gradient(90deg, #a855f7, #6366f1);
+    color: white;
+    padding: 0.15rem 0.7rem;
+    border-radius: 999px;
+    font-size: 0.75rem;
+    font-weight: 600;
+    letter-spacing: 0.03em;
+    vertical-align: middle;
+}
+</style>
+""", unsafe_allow_html=True)
+
 
 @st.cache_data
 def load_data():
@@ -103,127 +129,7 @@ col2.metric("Total distance", f"{filtered['distance_km'].sum():.1f} km")
 col3.metric("Avg heart rate", f"{filtered['avg_heart_rate'].mean():.0f} bpm" if len(filtered) else "N/A")
 col4.metric("Total calories", f"{filtered['calories_kcal'].sum():,.0f} kcal")
 
-st.divider()
-
-# ---------- AI-suggested next workout ----------
-st.subheader("🤖 Suggested Next Workout")
-st.caption(
-    "Combines a rule-based training load model (Acute:Chronic Workload Ratio, "
-    "a real sports-science metric for injury risk) with a regression model "
-    "trained on your own heart rate/pace history."
-)
-
-try:
-    suggestion = suggest_today()
-    zone_colors = {
-        "high_risk": "🔴", "caution": "🟠", "sweet_spot": "🟢",
-        "undertraining": "🔵", "no_recent_data": "⚪",
-    }
-
-    if suggestion["injury_active"]:
-        inj = suggestion["injury_details"]
-        st.warning(
-            f"🩹 Active injury logged: **{inj['name']}** (since {inj['start_date']}). "
-            f"Recommendations below use more conservative thresholds because of this.",
-            icon="🩹",
-        )
-
-    st.markdown("#### This week's cardio hours")
-    badge_hours = zone_colors.get(suggestion["hours_zone"], "⚪")
-    hc1, hc2, hc3 = st.columns(3)
-    hc1.metric("Hours in last 7 days", f"{suggestion['actual_week_hours']}h")
-    hc2.metric("Recent baseline (28d)", f"{suggestion['chronic_baseline_weekly_hours']}h/week")
-    hc3.metric("Load zone", f"{badge_hours} {suggestion['hours_zone'].replace('_', ' ').title()}")
-    st.info(suggestion["hours_message"])
-
-    st.markdown("#### Suggested next session")
-    badge = zone_colors.get(suggestion["zone"], "⚪")
-    sc1, sc2, sc3 = st.columns(3)
-    sc1.metric("ACWR (7d load ÷ 28d load)", suggestion["acwr"])
-    sc2.metric("Zone", f"{badge} {suggestion['zone'].replace('_', ' ').title()}")
-    sc3.metric("Days since last workout", suggestion["days_since_last_workout"])
-
-    st.info(suggestion["message"])
-
-    if "predicted_pace_min_per_km" in suggestion:
-        pc1, pc2, pc3 = st.columns(3)
-        pc1.metric("Suggested distance", f"{suggestion['suggested_distance_km']} km")
-        pc2.metric("Target heart rate", f"{suggestion['suggested_target_hr']:.0f} bpm")
-        pc3.metric("Predicted pace at that effort", f"{suggestion['predicted_pace_min_per_km']} min/km")
-
-    with st.expander("Model details & honesty check"):
-        m = suggestion["model_performance"]
-        st.write(f"Pace prediction model: linear regression, heart rate → pace, "
-                 f"trained on {m['n_runs']} of your own runs.")
-        st.write(f"5-fold cross-validated R²: **{m['r2_mean']}** "
-                 f"(range across folds: {m['r2_range'][0]} to {m['r2_range'][1]})")
-        st.write(f"Mean absolute error: **±{m['mae_mean_min_per_km']} min/km**")
-        st.caption(
-            "This is a modest R², heart rate explains some but not most of the "
-            "variation in pace, which makes sense given weather, terrain, and fatigue "
-            "aren't in the data. Reported honestly rather than hidden. Also note: in the "
-            "first few days after a training gap, this model can't yet distinguish "
-            "'resting due to injury' from 'a light week', a 7-day+ gap triggers an "
-            "explicit override, but shorter gaps are a known blind spot. The weekly hours "
-            "target uses a stricter risk threshold and an extra reduction factor whenever "
-            "an active injury is logged in data/injury_log.json."
-        )
-except Exception as e:
-    st.warning(f"Couldn't generate a suggestion: {e}")
-
-st.divider()
-
-# ---------- Pace/speed over time (per activity type, since units differ) ----------
-st.subheader("Pace / Speed Over Time")
-metric_choice = st.radio(
-    "Show", ["Pace (min/km), running", "Speed (km/h), cycling"], horizontal=True
-)
-
-sorted_df = filtered.sort_values("start_date")
-if metric_choice.startswith("Pace"):
-    chart_df = sorted_df[sorted_df["workout_type"] == "Running"].copy()
-    y_col = "pace_min_per_km"
-else:
-    chart_df = sorted_df[sorted_df["workout_type"] == "Cycling"].copy()
-    y_col = "speed_kmh"
-
-if not chart_df.empty:
-    chart_df["rolling_avg"] = chart_df[y_col].rolling(5, min_periods=1).mean()
-    fig_trend = px.scatter(
-        chart_df, x="start_date", y=y_col,
-        hover_data=["distance_km", "avg_heart_rate"],
-        labels={"start_date": "Date", y_col: metric_choice},
-    )
-    fig_trend.add_scatter(
-        x=chart_df["start_date"], y=chart_df["rolling_avg"],
-        mode="lines", name="5-workout rolling avg", line=dict(color="red", width=2)
-    )
-    if y_col == "pace_min_per_km":
-        fig_trend.update_yaxes(autorange="reversed")  # lower pace = faster
-    st.plotly_chart(fig_trend, use_container_width=True)
-else:
-    st.info("No workouts of this type in the current filter selection.")
-
-# ---------- Two-column charts ----------
-left, right = st.columns(2)
-
-with left:
-    st.subheader("Monthly Distance by Activity")
-    monthly = filtered.groupby(["month", "workout_type"], as_index=False)["distance_km"].sum()
-    fig_monthly = px.bar(monthly, x="month", y="distance_km", color="workout_type", barmode="group",
-                          labels={"month": "Month", "distance_km": "Distance (km)", "workout_type": "Activity"})
-    st.plotly_chart(fig_monthly, use_container_width=True)
-
-with right:
-    st.subheader("Heart Rate vs Distance")
-    fig_hr = px.scatter(
-        filtered, x="distance_km", y="avg_heart_rate", color="workout_type",
-        labels={"distance_km": "Distance (km)", "avg_heart_rate": "Avg HR (bpm)", "workout_type": "Activity"},
-    )
-    st.plotly_chart(fig_hr, use_container_width=True)
-
-# ---------- Weekly cardio hours ----------
-st.divider()
+# ---------- Weekly cardio hours (moved up top, right below the KPI row) ----------
 st.subheader("Weekly Cardio Hours")
 st.caption(
     "Tracks total training volume by time rather than distance, following an elite-marathon-style "
@@ -237,9 +143,6 @@ if not weekly_hours.empty:
         weekly_hours, x="week_start", y="duration_hours", color="workout_type", barmode="stack",
         labels={"week_start": "Week starting", "duration_hours": "Hours", "workout_type": "Activity"},
     )
-    # Reference line at 15 hours/week, roughly the high end of elite marathon
-    # training volume (mostly easy pace), included as an aspirational marker
-    # rather than a target to hit immediately.
     fig_weekly.add_hline(
         y=15, line_dash="dash", line_color="grey",
         annotation_text="15h/week (elite marathon benchmark)", annotation_position="top left",
@@ -265,27 +168,148 @@ if not weekly_hours.empty:
 else:
     st.info("No workouts in the current filter selection.")
 
-# ---------- Drill into a single workout ----------
 st.divider()
-st.subheader("Inspect a single workout")
 
-workout_options = filtered.sort_values("start_date", ascending=False)
-workout_labels = workout_options.apply(
-    lambda r: f"[{r['workout_type']}] {r['start_date'].date()}, {r['distance_km']:.1f}km",
-    axis=1
-)
-selected_label = st.selectbox("Choose a workout", workout_labels)
+# ---------- Tabs: main dashboard vs AI suggestions ----------
+tab_dashboard, tab_ai = st.tabs(["📊 Dashboard", "✨ AI Suggestions"])
 
-if selected_label:
-    selected = workout_options.iloc[workout_labels.tolist().index(selected_label)]
-    hr_curve = load_hr_samples(int(selected["workout_id"]))
+with tab_dashboard:
+    # ---------- Pace/speed over time (per activity type, since units differ) ----------
+    st.subheader("Pace / Speed Over Time")
+    metric_choice = st.radio(
+        "Show", ["Pace (min/km), running", "Speed (km/h), cycling"], horizontal=True
+    )
 
-    if not hr_curve.empty:
-        fig_curve = px.line(
-            hr_curve, x="timestamp", y="bpm",
-            title="Heart rate during this workout",
-            labels={"timestamp": "Time", "bpm": "Heart rate (bpm)"},
-        )
-        st.plotly_chart(fig_curve, use_container_width=True)
+    sorted_df = filtered.sort_values("start_date")
+    if metric_choice.startswith("Pace"):
+        chart_df = sorted_df[sorted_df["workout_type"] == "Running"].copy()
+        y_col = "pace_min_per_km"
     else:
-        st.info("No heart rate samples recorded for this workout.")
+        chart_df = sorted_df[sorted_df["workout_type"] == "Cycling"].copy()
+        y_col = "speed_kmh"
+
+    if not chart_df.empty:
+        chart_df["rolling_avg"] = chart_df[y_col].rolling(5, min_periods=1).mean()
+        fig_trend = px.scatter(
+            chart_df, x="start_date", y=y_col,
+            hover_data=["distance_km", "avg_heart_rate"],
+            labels={"start_date": "Date", y_col: metric_choice},
+        )
+        fig_trend.add_scatter(
+            x=chart_df["start_date"], y=chart_df["rolling_avg"],
+            mode="lines", name="5-workout rolling avg", line=dict(color="red", width=2)
+        )
+        if y_col == "pace_min_per_km":
+            fig_trend.update_yaxes(autorange="reversed")  # lower pace = faster
+        st.plotly_chart(fig_trend, use_container_width=True)
+    else:
+        st.info("No workouts of this type in the current filter selection.")
+
+    # ---------- Two-column charts ----------
+    # Running only: most cycling entries only reliably track time and heart
+    # rate (many indoor/trainer rides have no distance recorded), so mixing
+    # it into distance-based charts would be misleading.
+    running_only = filtered[filtered["workout_type"] == "Running"]
+
+    left, right = st.columns(2)
+
+    with left:
+        st.subheader("Monthly Distance (Running)")
+        monthly = running_only.groupby("month", as_index=False)["distance_km"].sum()
+        fig_monthly = px.bar(monthly, x="month", y="distance_km",
+                              labels={"month": "Month", "distance_km": "Distance (km)"})
+        st.plotly_chart(fig_monthly, use_container_width=True)
+
+    with right:
+        st.subheader("Heart Rate vs Distance (Running)")
+        fig_hr = px.scatter(
+            running_only, x="distance_km", y="avg_heart_rate",
+            labels={"distance_km": "Distance (km)", "avg_heart_rate": "Avg HR (bpm)"},
+        )
+        st.plotly_chart(fig_hr, use_container_width=True)
+
+    # ---------- Drill into a single workout ----------
+    st.divider()
+    st.subheader("Inspect a single workout")
+
+    workout_options = filtered.sort_values("start_date", ascending=False)
+    workout_labels = workout_options.apply(
+        lambda r: f"[{r['workout_type']}] {r['start_date'].date()}, {r['distance_km']:.1f}km",
+        axis=1
+    )
+    selected_label = st.selectbox("Choose a workout", workout_labels)
+
+    if selected_label:
+        selected = workout_options.iloc[workout_labels.tolist().index(selected_label)]
+        hr_curve = load_hr_samples(int(selected["workout_id"]))
+
+        if not hr_curve.empty:
+            fig_curve = px.line(
+                hr_curve, x="timestamp", y="bpm",
+                title="Heart rate during this workout",
+                labels={"timestamp": "Time", "bpm": "Heart rate (bpm)"},
+            )
+            st.plotly_chart(fig_curve, use_container_width=True)
+        else:
+            st.info("No heart rate samples recorded for this workout.")
+
+with tab_ai:
+    st.markdown('<div class="ai-panel">', unsafe_allow_html=True)
+    st.markdown('<span class="ai-badge">✨ AI</span> &nbsp; **Suggested Next Workout**', unsafe_allow_html=True)
+    st.caption(
+        "Rule-based training load model (ACWR, a sports-science injury-risk metric) "
+        "combined with a regression model trained on your own heart rate/pace history."
+    )
+
+    try:
+        suggestion = suggest_today()
+        zone_colors = {
+            "high_risk": "🔴", "caution": "🟠", "sweet_spot": "🟢",
+            "undertraining": "🔵", "no_recent_data": "⚪",
+        }
+
+        if suggestion["injury_active"]:
+            inj = suggestion["injury_details"]
+            st.warning(
+                f"🩹 Active injury logged: **{inj['name']}** (since {inj['start_date']}). "
+                f"Thresholds below are more conservative because of this.",
+                icon="🩹",
+            )
+
+        badge_hours = zone_colors.get(suggestion["hours_zone"], "⚪")
+        badge = zone_colors.get(suggestion["zone"], "⚪")
+
+        m1, m2, m3, m4 = st.columns(4)
+        m1.metric("This week", f"{suggestion['actual_week_hours']}h")
+        m2.metric("Baseline", f"{suggestion['chronic_baseline_weekly_hours']}h/wk")
+        m3.metric("Zone", f"{badge_hours} {suggestion['hours_zone'].replace('_', ' ').title()}")
+        m4.metric("ACWR", suggestion["acwr"])
+
+        st.info(suggestion["hours_message"])
+        st.info(suggestion["message"])
+
+        if "predicted_pace_min_per_km" in suggestion:
+            pc1, pc2, pc3 = st.columns(3)
+            pc1.metric("Distance", f"{suggestion['suggested_distance_km']} km")
+            pc2.metric("Target HR", f"{suggestion['suggested_target_hr']:.0f} bpm")
+            pc3.metric("Target pace", f"{suggestion['predicted_pace_min_per_km']} min/km")
+
+        with st.expander("Model details & honesty check"):
+            m = suggestion["model_performance"]
+            st.write(f"Pace model: linear regression, HR → pace, trained on {m['n_runs']} runs.")
+            st.write(f"5-fold cross-validated R²: **{m['r2_mean']}** "
+                     f"(range: {m['r2_range'][0]} to {m['r2_range'][1]})")
+            st.write(f"Mean absolute error: **±{m['mae_mean_min_per_km']} min/km**")
+            st.caption(
+                "This is a modest R², heart rate explains some but not most of the "
+                "variation in pace. Reported honestly rather than hidden. In the first few "
+                "days after a training gap, the model can't yet distinguish 'resting due to "
+                "injury' from 'a light week', a 7-day+ gap triggers an override, but shorter "
+                "gaps are a known blind spot. The weekly hours target uses a stricter "
+                "threshold and an extra reduction factor whenever an active injury is logged "
+                "in data/injury_log.json."
+            )
+    except Exception as e:
+        st.warning(f"Couldn't generate a suggestion: {e}")
+
+    st.markdown('</div>', unsafe_allow_html=True)
