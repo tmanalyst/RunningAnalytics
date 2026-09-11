@@ -82,7 +82,7 @@ Two tables in `data/processed/runs.db`:
 - **workouts**, one row per workout (running or cycling), with duration,
   distance, pace (running) / speed (cycling), calories, and summary heart
   rate stats. A `workout_type` column distinguishes activities, so adding a
-  new activity type in future is a one-line change in the ETL script rather
+  new activity type in future is a one line change in the ETL script rather
   than a schema redesign.
 - **heart_rate_samples**, one row per individual heart rate reading during
   a workout, linked to `workouts` via a `workout_id` foreign key, enabling
